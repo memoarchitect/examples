@@ -26,18 +26,31 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26
-      - name: Install @memoarchitect/architect
+      - name: Wait for and install MEMO Tools and Architect
+        timeout-minutes: 35
         env:
           ARCHITECT_VERSION: ${{ github.event.client_payload.version || vars.MEMO_ARCHITECT_VERSION || 'latest' }}
         run: |
-          for i in $(seq 36); do
-            npm view "@memoarchitect/architect@$ARCHITECT_VERSION" version >/dev/null 2>&1 && break
-            sleep 10
+          # npm metadata and the tarball can become available at different times.
+          package="@memoarchitect/architect@$ARCHITECT_VERSION"
+          for attempt in {1..60}; do
+            echo "Installing $package (attempt $attempt of 60)"
+            if npm install --global --prefer-online --fetch-retries=1 "$package"; then
+              # The `memo` command is in MEMO Tools: install the version that this Architect uses.
+              tools="$(node -p 'require(process.argv[1]).dependencies["@memoarchitect/tools"]' "$(npm root --global)/@memoarchitect/architect/package.json")"
+              npm install --global "@memoarchitect/tools@$tools"
+              exit 0
+            fi
+            if [ "$attempt" -lt 60 ]; then
+              echo "Install failed. Retrying in 30 seconds."
+              sleep 30
+            fi
           done
-          npm install --global "@memoarchitect/architect@$ARCHITECT_VERSION"
+          echo "::error::Could not install $package after 60 attempts. Check npm availability and the requested version."
+          exit 1
       - name: Download sysml-toolkit wasm
         env:
-          SYSML_TOOLKIT_VERSION: 0.13.1
+          SYSML_TOOLKIT_VERSION: 0.14.0
         run: |
           mkdir -p "$RUNNER_TEMP/sysml-wasm"
           curl -fsSL "https://github.com/Open-MBEE/sysml-toolkit/releases/download/v$SYSML_TOOLKIT_VERSION/sysml-wasm-$SYSML_TOOLKIT_VERSION.tgz" | tar -xz -C "$RUNNER_TEMP/sysml-wasm"
@@ -46,7 +59,7 @@ jobs:
         env:
           MEMO_TOOLCHAIN_COMPILER: sysml-toolkit
         run: |
-          memo-architect site \
+          memo site \
             --examples \
             --output _site \
             --title "MEMO Built-in Examples" \
